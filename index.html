@@ -20,8 +20,13 @@
     flex: 1 1 auto; overflow-y: auto;
     border: 1px solid #1a7a1a; border-radius: 4px;
     padding: 8px; margin: 0;
-    white-space: pre-wrap; word-wrap: break-word;
     line-height: 1.25; cursor: text;
+    display: flex; flex-direction: column;
+  }
+  #scrpre {
+    margin: auto 0 0 0;
+    white-space: pre-wrap; word-wrap: break-word;
+    font: inherit;
   }
   #inputrow {
     flex: 0 0 auto; display: flex; align-items: center;
@@ -56,7 +61,7 @@
 </head>
 <body>
 <div id="terminal">
-  <pre id="screen"></pre>
+  <div id="screen"><pre id="scrpre"></pre></div>
   <div id="inputrow">
     <span id="prompt">&gt;</span><input id="cmd" type="text" autocomplete="off"
       autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
@@ -79,6 +84,7 @@
   var NLINES_KEY = 'adventure.nlines';
 
   var screenEl = document.getElementById('screen');
+  var preEl = document.getElementById('scrpre');
   var cmdEl = document.getElementById('cmd');
   var nlinesEl = document.getElementById('nlines');
 
@@ -105,7 +111,7 @@
 
   function render() {
     if (lines.length > maxLines) lines = lines.slice(lines.length - maxLines);
-    screenEl.textContent = lines.join('\n');
+    preEl.textContent = lines.join('\n');
     screenEl.scrollTop = screenEl.scrollHeight;
   }
 
