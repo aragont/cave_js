@@ -1,27 +1,14 @@
-// build.js — порт INITADV: компиляция SOURCE/BASE -> advdata.js
+// build.js — порт INITADV: компиляция BASE -> advdata.js
 // Запуск: node build.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
-// ---------- CP866 -> Unicode ----------
-const CP866_HIGH = (
-  'АБВГДЕЖЗИЙКЛМНОП' + // 80-8F
-  'РСТУФХЦЧШЩЪЫЬЭЮЯ' + // 90-9F
-  'абвгдежзийклмноп' + // A0-AF
-  '░▒▓│┤╡╢╖╕╣║╗╝╜╛┐' + // B0-BF
-  '└┴┬├─┼╞╟╚╔╩╦╠═╬╧' + // C0-CF
-  '╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀' + // D0-DF
-  'рстуфхцчшщъыьэюя' + // E0-EF
-  'ЁёЄєЇїЎў°∙·√№¤■ '    // F0-FF
-).split('');
-function decode866(buf) {
-  let s = '';
-  for (let i = 0; i < buf.length; i++) {
-    const b = buf[i];
-    s += b < 0x80 ? String.fromCharCode(b) : CP866_HIGH[b - 0x80];
-  }
-  return s;
+// ---------- чтение исходников (UTF-8) ----------
+function decodeSrc(buf) {
+  let s = buf.toString('utf8');
+  if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1); // BOM
+  return s.replace(/\x1A/g, '');                  // CP/M EOF-маркеры
 }
 
 // ---------- параметры (как в ADVCOMMO.H) ----------
@@ -150,7 +137,7 @@ class LineReader {
       if (en < 4) en = 3;
       const content = this.line.slice(3, en); // позиции 4..en
       text += content + '\n';
-      outt += content.length + 1; // байт в CP866 == числу символов
+      outt += content.length + 1; // 1 символ = 1 «байт» (как в CP866-оригинале)
       this.f3pos = this.pos;
       if (!this.getlin()) break;
     }
@@ -250,8 +237,8 @@ class LineReader {
 }
 
 function openSrc(name) {
-  const buf = fs.readFileSync(path.join(__dirname, 'SOURCE', 'BASE', name));
-  return new LineReader(decode866(buf), name);
+  const buf = fs.readFileSync(path.join(__dirname, 'BASE', name));
+  return new LineReader(decodeSrc(buf), name);
 }
 
 // ---------- ivocab: словарь (порт IVOCAB.C) ----------

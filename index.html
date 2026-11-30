@@ -39,24 +39,6 @@
     color: #33ff33; font: inherit; padding: 4px 0;
     caret-color: #33ff33;
   }
-  #controls {
-    flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-    flex-wrap: wrap;
-  }
-  button {
-    background: #001100; color: #33ff33;
-    border: 1px solid #1a7a1a; border-radius: 4px;
-    font: inherit; padding: 6px 14px; cursor: pointer;
-  }
-  button:hover { background: #003300; }
-  button:active { background: #004400; }
-  #nwrap { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-  #nlines {
-    width: 64px; background: #001100; color: #33ff33;
-    border: 1px solid #1a7a1a; border-radius: 4px;
-    font: inherit; padding: 5px 6px;
-  }
-  .sys { color: #22aa22; }
 </style>
 </head>
 <body>
@@ -66,12 +48,6 @@
     <span id="prompt">&gt;</span><input id="cmd" type="text" autocomplete="off"
       autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
   </div>
-  <div id="controls">
-    <button id="save">Сохранить состояние</button>
-    <button id="load">Восстановить состояние</button>
-    <button id="share">Поделиться ссылкой</button>
-    <span id="nwrap">Строк истории: <input id="nlines" type="number" min="5" max="2000"></span>
-  </div>
 </div>
 
 <script src="advdata.js"></script>
@@ -80,15 +56,14 @@
 (function () {
   'use strict';
 
-  var SAVE_KEY = 'adventure.save';
-  var NLINES_KEY = 'adventure.nlines';
+  var SAVE_KEY = 'adventure.save';    // ручное сохранение (команды "сохрани"/"загрузи")
+  var STATE_KEY = 'adventure.state';  // автосохранение после каждой команды
 
   var screenEl = document.getElementById('screen');
   var preEl = document.getElementById('scrpre');
   var cmdEl = document.getElementById('cmd');
-  var nlinesEl = document.getElementById('nlines');
 
-  // ---------- терминал: история на N строк ----------
+  // ---------- терминал: история на N строк (N = высота экрана) ----------
   var lines = [];
   var maxLines = 25;
 
@@ -103,9 +78,7 @@
   }
 
   function autoLines() {
-    var h = screenEl.clientHeight;
-    var lh = lineHeightPx();
-    var n = Math.floor(h / lh);
+    var n = Math.floor(screenEl.clientHeight / lineHeightPx());
     return n > 5 ? n : 5;
   }
 
@@ -121,63 +94,65 @@
     render();
   }
 
-  function sysPrint(text) {
-    termPrint(text);
+  function sysPrint(text) { termPrint(text); }
+
+  // ---------- автосохранение в adventure.state ----------
+  function afterEngine() {
+    try {
+      if (isWaiting()) localStorage.setItem(STATE_KEY, JSON.stringify(saveState()));
+      else localStorage.removeItem(STATE_KEY);   // игра окончена — продолжать нечего
+    } catch (e) {}
   }
 
   // ---------- движок ----------
   setHandlers({
     print: termPrint,
     waiting: function () { cmdEl.focus(); },
-    freeze: function () { doSave(true); },
+    freeze: function () {                      // команда игры "сохрани" (freeze)
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(saveState()));
+        sysPrint('Состояние сохранено.');
+      } catch (e) { sysPrint('Ошибка сохранения: ' + e.message); }
+    },
     gameOver: function (saved) {
       if (saved) {
         sysPrint('');
-        sysPrint('*** Игра сохранена. «Восстановить состояние» — продолжить, Enter — новая игра. ***');
+        sysPrint('*** Игра сохранена. «загрузи» — продолжить, Enter — новая игра. ***');
       } else {
         sysPrint('');
-        sysPrint('*** Игра завершена. Нажмите Enter для новой игры. ***');
+        sysPrint('*** Игра завершена. Enter — новая игра, «загрузи» — восстановить сохранение. ***');
       }
     }
   });
 
-  // ---------- сохранение / восстановление ----------
-  function doSave(fromGame) {
+  // ---------- команды интерфейса ----------
+  function doSave() {                          // сохрани -> adventure.save
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(saveState()));
-      if (!fromGame) sysPrint('Состояние сохранено в локальном хранилище.');
-      else sysPrint('Состояние сохранено в локальном хранилище (команда "сохрани").');
-    } catch (e) {
-      sysPrint('Ошибка сохранения: ' + e.message);
-    }
+      sysPrint('Состояние сохранено.');
+    } catch (e) { sysPrint('Ошибка сохранения: ' + e.message); }
   }
 
-  function doLoad() {
+  function doLoad() {                          // загрузи <- adventure.save
     var raw;
     try { raw = localStorage.getItem(SAVE_KEY); }
     catch (e) { sysPrint('Ошибка чтения: ' + e.message); return; }
     if (!raw) { sysPrint('Нет сохранённого состояния.'); return; }
-    try {
-      var st = JSON.parse(raw);
-      loadState(st);
-    } catch (e) {
-      sysPrint('Ошибка восстановления: ' + e.message);
-      return;
-    }
-    sysPrint('Состояние восстановлено из локального хранилища.');
+    try { loadState(JSON.parse(raw)); }
+    catch (e) { sysPrint('Ошибка восстановления: ' + e.message); return; }
+    sysPrint('Состояние восстановлено.');
     startGame(true);
+    afterEngine();
   }
 
-  function doShare() {
-    var enc, url;
-    try {
-      enc = encodeState(saveState());
-    } catch (e) {
-      sysPrint('Ошибка кодирования состояния: ' + e.message);
-      return;
-    }
-    url = location.href.split('#')[0] + '#' + enc;
-    try { location.hash = enc; } catch (e) {}
+  function shareUrl() {
+    return location.href.split('#')[0] + '#' + encodeState(saveState());
+  }
+
+  function doShare() {                         // ссылка -> в буфер обмена
+    var url;
+    try { url = shareUrl(); }
+    catch (e) { sysPrint('Ошибка кодирования состояния: ' + e.message); return; }
     var copied = false;
     try {
       var ta = document.createElement('textarea');
@@ -193,8 +168,15 @@
       copied = true;
     }
     sysPrint(copied
-      ? 'Ссылка с текущим состоянием скопирована в буфер обмена (она же — в адресной строке).'
-      : 'Ссылка с текущим состоянием — в адресной строке (скопируйте её вручную).');
+      ? 'Ссылка с текущим состоянием скопирована в буфер обмена.'
+      : 'Не удалось скопировать. Используйте команду "покажи ссылку".');
+  }
+
+  function doShowLink() {                      // покажи ссылку -> печать в терминал
+    var url;
+    try { url = shareUrl(); }
+    catch (e) { sysPrint('Ошибка кодирования состояния: ' + e.message); return; }
+    sysPrint(url);
   }
 
   // ---------- ввод ----------
@@ -202,54 +184,60 @@
     if (ev.key !== 'Enter') return;
     var line = cmdEl.value;
     cmdEl.value = '';
-    if (isWaiting()) {
+    var t = line.replace(/^\s+|\s+$/g, '').toLowerCase();
+    if (t === 'сохрани' || t === 'загрузи' || t === 'ссылка' || t === 'покажи ссылку') {
+      termPrint('> ' + line);
+      if (t === 'сохрани') doSave();
+      else if (t === 'загрузи') doLoad();
+      else if (t === 'ссылка') doShare();
+      else doShowLink();
+    } else if (isWaiting()) {
       termPrint('> ' + line);
       submitLine(line);
+      afterEngine();
     } else {
       startGame(false);
     }
     ev.preventDefault();
   });
 
-  document.getElementById('save').addEventListener('click', function () { doSave(false); cmdEl.focus(); });
-  document.getElementById('load').addEventListener('click', function () { doLoad(); cmdEl.focus(); });
-  document.getElementById('share').addEventListener('click', function () { doShare(); cmdEl.focus(); });
-
-  // ---------- настройка числа строк ----------
-  function applyNLines(n, save) {
-    n = parseInt(n, 10);
-    if (!(n >= 5)) n = 5;
-    if (n > 2000) n = 2000;
-    maxLines = n;
-    nlinesEl.value = n;
-    if (save) { try { localStorage.setItem(NLINES_KEY, String(n)); } catch (e) {} }
-    render();
-  }
-  nlinesEl.addEventListener('change', function () { applyNLines(nlinesEl.value, true); cmdEl.focus(); });
-
-  // ---------- старт ----------
-  var storedN = null;
-  try { storedN = localStorage.getItem(NLINES_KEY); } catch (e) {}
-  if (storedN) applyNLines(storedN, false);
-  else applyNLines(autoLines(), false);
-
-  window.addEventListener('resize', function () {
-    if (!storedN) applyNLines(autoLines(), false);
-  });
-
   screenEl.addEventListener('click', function () { cmdEl.focus(); });
 
-  // состояние из ссылки (#...) или новая игра
+  // ---------- число строк = высоте экрана ----------
+  function applyAutoLines() {
+    maxLines = autoLines();
+    render();
+  }
+  window.addEventListener('resize', applyAutoLines);
+  applyAutoLines();
+
+  // ---------- старт: ссылка (#...) > adventure.state > новая игра ----------
   var started = false;
   if (location.hash && location.hash.length > 1) {
     try {
-      var st = decodeState(location.hash.slice(1));
-      loadState(st);
+      loadState(decodeState(location.hash.slice(1)));
       sysPrint('Состояние загружено из ссылки.');
       startGame(true);
+      afterEngine();
       started = true;
+      // ссылка — одноразовый перенос: дальше продолжаем через adventure.state
+      try { history.replaceState(null, '', location.href.split('#')[0]); } catch (e) {}
     } catch (e) {
-      sysPrint('Не удалось прочитать состояние из ссылки (' + e.message + '). Начата новая игра.');
+      sysPrint('Не удалось прочитать состояние из ссылки (' + e.message + ').');
+    }
+  }
+  if (!started) {
+    var raw = null;
+    try { raw = localStorage.getItem(STATE_KEY); } catch (e) {}
+    if (raw) {
+      try {
+        loadState(JSON.parse(raw));
+        sysPrint('Игра продолжается.');
+        startGame(true);
+        started = true;
+      } catch (e) {
+        sysPrint('Не удалось восстановить игру (' + e.message + '). Начата новая игра.');
+      }
     }
   }
   if (!started) startGame(false);
