@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пещера — Adventure</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #000; color: #33ff33;
+    font-family: "Courier New", ui-monospace, monospace;
+    font-size: 16px;
+  }
+  #terminal {
+    display: flex; flex-direction: column;
+    height: 100vh; box-sizing: border-box;
+    padding: 6px; gap: 6px;
+  }
+  #screen {
+    flex: 1 1 auto; overflow-y: auto;
+    border: 1px solid #1a7a1a; border-radius: 4px;
+    padding: 8px; margin: 0;
+    white-space: pre-wrap; word-wrap: break-word;
+    line-height: 1.25; cursor: text;
+  }
+  #inputrow {
+    flex: 0 0 auto; display: flex; align-items: center;
+    border: 1px solid #1a7a1a; border-radius: 4px;
+    padding: 4px 8px;
+  }
+  #prompt { margin-right: 6px; user-select: none; }
+  #cmd {
+    flex: 1 1 auto; background: transparent; border: none; outline: none;
+    color: #33ff33; font: inherit; padding: 4px 0;
+    caret-color: #33ff33;
+  }
+  #controls {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+    flex-wrap: wrap;
+  }
+  button {
+    background: #001100; color: #33ff33;
+    border: 1px solid #1a7a1a; border-radius: 4px;
+    font: inherit; padding: 6px 14px; cursor: pointer;
+  }
+  button:hover { background: #003300; }
+  button:active { background: #004400; }
+  #nwrap { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  #nlines {
+    width: 64px; background: #001100; color: #33ff33;
+    border: 1px solid #1a7a1a; border-radius: 4px;
+    font: inherit; padding: 5px 6px;
+  }
+  .sys { color: #22aa22; }
+</style>
+</head>
+<body>
+<div id="terminal">
+  <pre id="screen"></pre>
+  <div id="inputrow">
+    <span id="prompt">&gt;</span><input id="cmd" type="text" autocomplete="off"
+      autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+  </div>
+  <div id="controls">
+    <button id="save">Сохранить состояние</button>
+    <button id="load">Восстановить состояние</button>
+    <button id="share">Поделиться ссылкой</button>
+    <span id="nwrap">Строк истории: <input id="nlines" type="number" min="5" max="2000"></span>
+  </div>
+</div>
+
+<script src="advdata.js"></script>
+<script src="adventure.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var SAVE_KEY = 'adventure.save';
+  var NLINES_KEY = 'adventure.nlines';
+
+  var screenEl = document.getElementById('screen');
+  var cmdEl = document.getElementById('cmd');
+  var nlinesEl = document.getElementById('nlines');
+
+  // ---------- терминал: история на N строк ----------
+  var lines = [];
+  var maxLines = 25;
+
+  function lineHeightPx() {
+    var probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;line-height:1.25;';
+    probe.textContent = 'X';
+    screenEl.appendChild(probe);
+    var h = probe.offsetHeight;
+    screenEl.removeChild(probe);
+    return h || 20;
+  }
+
+  function autoLines() {
+    var h = screenEl.clientHeight;
+    var lh = lineHeightPx();
+    var n = Math.floor(h / lh);
+    return n > 5 ? n : 5;
+  }
+
+  function render() {
+    if (lines.length > maxLines) lines = lines.slice(lines.length - maxLines);
+    screenEl.textContent = lines.join('\n');
+    screenEl.scrollTop = screenEl.scrollHeight;
+  }
+
+  function termPrint(text) {
+    var parts = String(text).split('\n');
+    for (var i = 0; i < parts.length; i++) lines.push(parts[i]);
+    render();
+  }
+
+  function sysPrint(text) {
+    termPrint(text);
+  }
+
+  // ---------- движок ----------
+  setHandlers({
+    print: termPrint,
+    waiting: function () { cmdEl.focus(); },
+    freeze: function () { doSave(true); },
+    gameOver: function (saved) {
+      if (saved) {
+        sysPrint('');
+        sysPrint('*** Игра сохранена. «Восстановить состояние» — продолжить, Enter — новая игра. ***');
+      } else {
+        sysPrint('');
+        sysPrint('*** Игра завершена. Нажмите Enter для новой игры. ***');
+      }
+    }
+  });
+
+  // ---------- сохранение / восстановление ----------
+  function doSave(fromGame) {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(saveState()));
+      if (!fromGame) sysPrint('Состояние сохранено в локальном хранилище.');
+      else sysPrint('Состояние сохранено в локальном хранилище (команда "сохрани").');
+    } catch (e) {
+      sysPrint('Ошибка сохранения: ' + e.message);
+    }
+  }
+
+  function doLoad() {
+    var raw;
+    try { raw = localStorage.getItem(SAVE_KEY); }
+    catch (e) { sysPrint('Ошибка чтения: ' + e.message); return; }
+    if (!raw) { sysPrint('Нет сохранённого состояния.'); return; }
+    try {
+      var st = JSON.parse(raw);
+      loadState(st);
+    } catch (e) {
+      sysPrint('Ошибка восстановления: ' + e.message);
+      return;
+    }
+    sysPrint('Состояние восстановлено из локального хранилища.');
+    startGame(true);
+  }
+
+  function doShare() {
+    var enc, url;
+    try {
+      enc = encodeState(saveState());
+    } catch (e) {
+      sysPrint('Ошибка кодирования состояния: ' + e.message);
+      return;
+    }
+    url = location.href.split('#')[0] + '#' + enc;
+    try { location.hash = enc; } catch (e) {}
+    var copied = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.cssText = 'position:absolute;left:-9999px;top:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {}
+    if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () {}, function () {});
+      copied = true;
+    }
+    sysPrint(copied
+      ? 'Ссылка с текущим состоянием скопирована в буфер обмена (она же — в адресной строке).'
+      : 'Ссылка с текущим состоянием — в адресной строке (скопируйте её вручную).');
+  }
+
+  // ---------- ввод ----------
+  cmdEl.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter') return;
+    var line = cmdEl.value;
+    cmdEl.value = '';
+    if (isWaiting()) {
+      termPrint('> ' + line);
+      submitLine(line);
+    } else {
+      startGame(false);
+    }
+    ev.preventDefault();
+  });
+
+  document.getElementById('save').addEventListener('click', function () { doSave(false); cmdEl.focus(); });
+  document.getElementById('load').addEventListener('click', function () { doLoad(); cmdEl.focus(); });
+  document.getElementById('share').addEventListener('click', function () { doShare(); cmdEl.focus(); });
+
+  // ---------- настройка числа строк ----------
+  function applyNLines(n, save) {
+    n = parseInt(n, 10);
+    if (!(n >= 5)) n = 5;
+    if (n > 2000) n = 2000;
+    maxLines = n;
+    nlinesEl.value = n;
+    if (save) { try { localStorage.setItem(NLINES_KEY, String(n)); } catch (e) {} }
+    render();
+  }
+  nlinesEl.addEventListener('change', function () { applyNLines(nlinesEl.value, true); cmdEl.focus(); });
+
+  // ---------- старт ----------
+  var storedN = null;
+  try { storedN = localStorage.getItem(NLINES_KEY); } catch (e) {}
+  if (storedN) applyNLines(storedN, false);
+  else applyNLines(autoLines(), false);
+
+  window.addEventListener('resize', function () {
+    if (!storedN) applyNLines(autoLines(), false);
+  });
+
+  screenEl.addEventListener('click', function () { cmdEl.focus(); });
+
+  // состояние из ссылки (#...) или новая игра
+  var started = false;
+  if (location.hash && location.hash.length > 1) {
+    try {
+      var st = decodeState(location.hash.slice(1));
+      loadState(st);
+      sysPrint('Состояние загружено из ссылки.');
+      startGame(true);
+      started = true;
+    } catch (e) {
+      sysPrint('Не удалось прочитать состояние из ссылки (' + e.message + '). Начата новая игра.');
+    }
+  }
+  if (!started) startGame(false);
+})();
+</script>
+</body>
+</html>
